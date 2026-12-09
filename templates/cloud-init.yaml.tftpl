@@ -7,9 +7,12 @@ write_files:
     content: |
       umask 022
 runcmd:
+  - hostnamectl set-hostname '${fqdn}'
+  - printf '%s\n' '${fqdn}' > /etc/hostname
   - setenforce 0
   - sed -i 's/^SELINUX=.*/SELINUX=disabled/' /etc/selinux/config
   - dnf install -y compat-libstdc++-33 || true
+  - '[ "$(getenforce)" = Disabled ] || shutdown -r now'
 packages:
   - bash
   - libaio
