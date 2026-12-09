@@ -3,13 +3,14 @@ preserve_hostname: true
 hostname: ${fqdn}
 fqdn: ${fqdn}
 write_files:
-  - path: /etc/selinux/config
+  - path: /etc/profile.d/gklm-umask.sh
     content: |
-      SELINUX=disabled
+      umask 022
 runcmd:
   - setenforce 0
-  - umask 022
+  - sed -i 's/^SELINUX=.*/SELINUX=disabled/' /etc/selinux/config
+  - dnf install -y compat-libstdc++-33 || true
 packages:
   - bash
   - libaio
-  - compat-libstdc++
+  - libstdc++
