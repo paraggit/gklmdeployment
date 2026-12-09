@@ -1,0 +1,5 @@
+ibmcloud_api_key     = "CHANGE_ME"
+ssh_private_key_path = "CHANGE_ME"
+sklm_admin_password  = "CHANGE_ME"
+db2_admin_password   = "CHANGE_ME"
+allowed_cidrs        = ["203.0.113.10/32"]
