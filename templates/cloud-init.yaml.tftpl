@@ -1,0 +1,15 @@
+#cloud-config
+preserve_hostname: true
+hostname: ${fqdn}
+fqdn: ${fqdn}
+write_files:
+  - path: /etc/selinux/config
+    content: |
+      SELINUX=disabled
+runcmd:
+  - setenforce 0
+  - umask 022
+packages:
+  - bash
+  - libaio
+  - compat-libstdc++
