@@ -12,7 +12,14 @@ runcmd:
   - setenforce 0
   - sed -i 's/^SELINUX=.*/SELINUX=disabled/' /etc/selinux/config
   - dnf install -y compat-libstdc++-33 || true
-  - '[ "$(getenforce)" = Disabled ] || shutdown -r now'
+  - |
+    if [ ! -f /var/lib/gklm-selinux-reboot-done ]; then
+      grubby --update-kernel ALL --args selinux=0
+      sed -i 's/^SELINUX=.*/SELINUX=disabled/' /etc/selinux/config
+      mkdir -p /var/lib
+      touch /var/lib/gklm-selinux-reboot-done
+      shutdown -r now
+    fi
 packages:
   - bash
   - libaio
