@@ -157,6 +157,14 @@ if (echo >/dev/tcp/127.0.0.1/9443) >/dev/null 2>&1; then
   exit 0
 fi
 
+# reboot-required was written on the previous boot (the check above already
+# returned when this boot is still the one that created it). A leftover
+# Installation Manager log line must not schedule another reboot or exit 0.
+if [ -f "$ROOT/reboot-required" ]; then
+  echo "TCP 9443 is still closed after the Db2 reboot" >&2
+  exit 1
+fi
+
 if [ -d /var/ibm/InstallationManager/logs ] && grep -R -I -q -i -E 'reboot|restartRequired=.true.|restart=.true.' /var/ibm/InstallationManager/logs; then
   : > "$ROOT/reboot-required"
   sync
