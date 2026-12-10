@@ -39,3 +39,13 @@ class ComputeDnsTest(unittest.TestCase):
             self.assertNotIn(secret, text.lower())
         for required in ("${fqdn}", "SELINUX=disabled", "umask 022", "libaio", "compat-libstdc++", "bash"):
             self.assertIn(required, text)
+
+    def test_cloud_init_packages_include_rhel9_db2_prereqs(self):
+        text = (Path(__file__).resolve().parents[1] / "templates" / "cloud-init.yaml.tftpl").read_text()
+        packages = text.split("packages:", 1)[1]
+        for name in ("bash", "libaio", "libstdc++", "ksh", "libxcrypt-compat", "binutils"):
+            self.assertIn(f"- {name}", packages)
+        for excluded in ("gcc", "kernel-devel", "libgomp", "compat-libstdc++-33"):
+            self.assertNotIn(excluded, packages)
+        self.assertIn("compat-libstdc++-33 || true", text)
+        self.assertIn("/etc/profile.d/gklm-umask.sh", text)

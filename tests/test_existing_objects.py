@@ -72,3 +72,35 @@ class ExistingObjectsTest(unittest.TestCase):
         self.assertIn("*.tfvars", gitignore)
         self.assertIn(".terraform/", gitignore)
         self.assertIn("*.tfstate", gitignore)
+
+    def test_db2_admin_user_is_at_most_eight_characters(self):
+        raw = "\n".join(
+            path.read_text()
+            for path in sorted(Path(__file__).resolve().parents[1].glob("*.tf"))
+        )
+        block = raw.split('variable "db2_admin_user"', 1)[1].split("\nvariable ", 1)[0]
+        self.assertIn("length(var.db2_admin_user) <= 8", block)
+        self.assertIn('default = "sklmdb51"', block)
+        self.assertIn("^[A-Za-z0-9_]+$", block)
+
+    def test_password_policy_is_stated_for_both_admin_passwords(self):
+        root = Path(__file__).resolve().parents[1]
+        raw = (root / "variables.tf").read_text()
+        example = (root / "terraform.tfvars.example").read_text()
+        for name in ("sklm_admin_password", "db2_admin_password"):
+            block = raw.split(f'variable "{name}"', 1)[1].split("\nvariable ", 1)[0]
+            self.assertIn(f"length(var.{name}) >= 8", block)
+            self.assertIn(f"length(var.{name}) <= 20", block)
+            self.assertIn('regexall("[A-Za-z]"', block)
+            self.assertIn('regexall("[0-9]"', block)
+            self.assertIn("[[:space:]]", block)
+            self.assertIn("abc|bcd|cde", block)
+            self.assertIn("|123|", block)
+        self.assertIn("CHANGE_ME", example)
+        self.assertIn("length 8 through 20", example)
+        self.assertIn("at least 3 letters", example)
+        self.assertIn("at least 2 digits", example)
+        self.assertIn("no spaces", example)
+        self.assertIn("no more than 2 sequential characters (abc, 123)", example)
+        self.assertIn("sklm_admin_password  = \"CHANGE_ME\"", example)
+        self.assertIn("db2_admin_password   = \"CHANGE_ME\"", example)

@@ -35,7 +35,7 @@ def _write_executable(path, body):
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
-def _run_rendered_install(root, *, previous_reboot):
+def _run_rendered_install(root, *, previous_reboot, log_text=None, already_installed=False, stored_password="old"):
     """Run the install script with the TCP probe pointed at a closed port."""
     repo = Path(__file__).resolve().parents[1]
     opt = root / "opt"
@@ -45,6 +45,7 @@ def _run_rendered_install(root, *, previous_reboot):
     procstat = root / "procstat"
     hostname = root / "hostname"
     shutdown_log = root / "shutdown.log"
+    silent_log = root / "silent-invoked"
     for path in (opt / "disk1" / "im" / "tools", logs, bindir):
         path.mkdir(parents=True)
     (opt / "disk1" / "SKLM_Silent_Linux_Resp.xml").write_text(SAMPLE_RESPONSE)
@@ -57,8 +58,9 @@ def _run_rendered_install(root, *, previous_reboot):
     )
     _write_executable(
         opt / "disk1" / "silent_install.sh",
-        """\
+        f"""\
         #!/bin/bash
+        touch '{silent_log}'
         exit 0
         """,
     )
@@ -92,7 +94,12 @@ def _run_rendered_install(root, *, previous_reboot):
     os.utime(marker, (1000, 1000))
     procstat.write_text("btime 5000\n")
     hostname.write_text(FQDN + "\n")
-    (logs / "native.log").write_text("A system reboot is required. restartRequired=\"true\"\n")
+    if log_text is None:
+        log_text = "A system reboot is required. restartRequired=\"true\"\n"
+    (logs / "native.log").write_text(log_text)
+    if already_installed:
+        (opt / "install-complete").write_text("")
+        (opt / "response.xml").write_text(SAMPLE_RESPONSE.replace("value='old'", f"value='{stored_password}'"))
     if previous_reboot:
         marker_file = opt / "reboot-required"
         marker_file.write_text("")
@@ -126,7 +133,7 @@ def _run_rendered_install(root, *, previous_reboot):
         timeout=20,
         check=False,
     )
-    return result, shutdown_log, opt / "install-complete"
+    return result, shutdown_log, opt / "install-complete", silent_log
 
 
 class InstallTest(unittest.TestCase):
@@ -163,9 +170,10 @@ class InstallTest(unittest.TestCase):
 
     def test_stale_reboot_log_does_not_succeed_after_reboot(self):
         with tempfile.TemporaryDirectory() as tmp:
-            result, shutdown_log, install_complete = _run_rendered_install(
+            result, shutdown_log, install_complete, silent_log = _run_rendered_install(
                 Path(tmp), previous_reboot=True
             )
+            self.assertTrue(silent_log.exists())
             self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
             self.assertIn("TCP 9443 is still closed after the Db2 reboot", result.stderr)
             self.assertFalse(shutdown_log.exists(), "scheduled another reboot")
@@ -173,9 +181,124 @@ class InstallTest(unittest.TestCase):
 
     def test_first_closed_port_still_schedules_one_reboot(self):
         with tempfile.TemporaryDirectory() as tmp:
-            result, shutdown_log, install_complete = _run_rendered_install(
+            result, shutdown_log, install_complete, _silent_log = _run_rendered_install(
                 Path(tmp), previous_reboot=False
             )
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertEqual(shutdown_log.read_text().strip(), "-r +1")
             self.assertFalse(install_complete.exists())
+
+    def test_negative_reboot_sentence_does_not_schedule_shutdown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, shutdown_log, install_complete, _silent_log = _run_rendered_install(
+                Path(tmp),
+                previous_reboot=False,
+                log_text="reboot is not required\n",
+            )
+            self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+            self.assertIn("did not ask for a reboot", result.stderr)
+            self.assertFalse(shutdown_log.exists())
+            self.assertFalse(install_complete.exists())
+
+    def test_restart_true_schedules_one_reboot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, shutdown_log, install_complete, _silent_log = _run_rendered_install(
+                Path(tmp),
+                previous_reboot=False,
+                log_text='restart="true"\n',
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(shutdown_log.read_text().strip(), "-r +1")
+            self.assertFalse(install_complete.exists())
+
+    def test_already_installed_rejects_a_different_password(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, shutdown_log, _install_complete, silent_log = _run_rendered_install(
+                Path(tmp),
+                previous_reboot=False,
+                already_installed=True,
+                stored_password="old",
+            )
+            self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+            self.assertIn("already installed", result.stderr)
+            self.assertIn("re-running the installer is not how passwords are rotated", result.stderr)
+            self.assertFalse(silent_log.exists())
+            self.assertFalse(shutdown_log.exists())
+
+    def test_already_installed_accepts_the_same_password(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, shutdown_log, install_complete, silent_log = _run_rendered_install(
+                Path(tmp),
+                previous_reboot=False,
+                already_installed=True,
+                stored_password="encvalue",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertFalse(silent_log.exists())
+            self.assertFalse(shutdown_log.exists())
+            self.assertTrue(install_complete.exists())
+
+    def test_install_waits_with_a_new_ssh_connection_each_attempt(self):
+        root = Path(__file__).resolve().parents[1]
+        install = (root / "install.tf").read_text()
+        waiter = (root / "scripts" / "gklm-wait.sh").read_text()
+        self.assertIn('script_path = "/root/terraform_%RAND%.sh"', install)
+        self.assertNotIn("sleep 180", install)
+        self.assertNotIn("/tmp/terraform", install)
+        self.assertIn("systemd-run", install)
+        self.assertLess(install.index('MODE          = "selinux"'), install.index('provisioner "file"'))
+        for mode in ("either", "reboot", "followup"):
+            self.assertIn(f'MODE          = "{mode}"', install)
+        self.assertIn("hostnamectl --static", waiter)
+        self.assertIn("stat -c %Y", waiter)
+        self.assertIn("exit 2", waiter)
+        self.assertNotIn("set -e", waiter)
+
+        def run_wait(mode, ssh_body):
+            with tempfile.TemporaryDirectory() as tmp:
+                bindir = Path(tmp) / "bin"
+                bindir.mkdir()
+                log = Path(tmp) / "ssh.log"
+                _write_executable(bindir / "ssh", f"#!/bin/bash\ncat >/dev/null\n{ssh_body}\n")
+                env = os.environ.copy()
+                env["PATH"] = f"{bindir}{os.pathsep}{env.get('PATH', '')}"
+                env.update(
+                    {
+                        "HOST": "203.0.113.10",
+                        "KEY": str(Path(tmp) / "id_rsa"),
+                        "MODE": mode,
+                        "ATTEMPTS": "4",
+                        "SLEEP_SECONDS": "0",
+                        "SSH_LOG": str(log),
+                    }
+                )
+                result = subprocess.run(
+                    ["bash", str(root / "scripts" / "gklm-wait.sh")],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                attempts = log.read_text().count("\n") if log.exists() else 0
+                return result, attempts
+
+        failed_then_ok = r"""
+printf 'x\n' >> "$SSH_LOG"
+count=$(wc -l < "$SSH_LOG")
+if [ "$count" -lt 2 ]; then exit 1; fi
+exit 0
+"""
+        result, attempts = run_wait("selinux", failed_then_ok)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(attempts, 2)
+
+        hard_fail = "printf 'x\\n' >> \"$SSH_LOG\"\nexit 2\n"
+        result, attempts = run_wait("either", hard_fail)
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertIn("detached GKLM install failed", result.stderr)
+        self.assertEqual(attempts, 1)
+
+        result, attempts = run_wait("followup", "printf 'x\\n' >> \"$SSH_LOG\"\nexit 10\n")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(attempts, 1)

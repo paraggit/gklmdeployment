@@ -86,17 +86,43 @@ variable "db2_admin_user" {
   default = "sklmdb51"
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9_]+$", var.db2_admin_user))
-    error_message = "db2_admin_user may contain only letters, digits, and underscores."
+    condition     = length(var.db2_admin_user) <= 8 && can(regex("^[A-Za-z0-9_]+$", var.db2_admin_user))
+    error_message = "db2_admin_user must be at most 8 characters and may contain only letters, digits, and underscores."
   }
 }
 
 variable "sklm_admin_password" {
   type      = string
   sensitive = true
+
+  validation {
+    condition = (
+      length(var.sklm_admin_password) >= 8 &&
+      length(var.sklm_admin_password) <= 20 &&
+      length(regexall("[A-Za-z]", var.sklm_admin_password)) >= 3 &&
+      length(regexall("[0-9]", var.sklm_admin_password)) >= 2 &&
+      length(regexall("[[:space:]]", var.sklm_admin_password)) == 0 &&
+      length(regexall("[~@_/+:`!#$%^&*()=}{\\]\\[\\\\|\"';?.<,>-]", var.sklm_admin_password)) >= 1 &&
+      length(regexall("abc|bcd|cde|def|efg|fgh|ghi|hij|ijk|jkl|klm|mno|nop|opq|pqr|qrs|rst|stu|tuv|uvw|vwx|wxy|xyz|012|123|234|345|456|567|678|789", lower(var.sklm_admin_password))) == 0
+    )
+    error_message = "sklm_admin_password must be 8 through 20 characters, with at least 3 letters, at least 2 digits, no spaces, at least one character from ~@_/+:`!#$%^&*()=}{][\\|\"';?.<,>- , and no more than 2 sequential characters (abc, 123)."
+  }
 }
 
 variable "db2_admin_password" {
   type      = string
   sensitive = true
+
+  validation {
+    condition = (
+      length(var.db2_admin_password) >= 8 &&
+      length(var.db2_admin_password) <= 20 &&
+      length(regexall("[A-Za-z]", var.db2_admin_password)) >= 3 &&
+      length(regexall("[0-9]", var.db2_admin_password)) >= 2 &&
+      length(regexall("[[:space:]]", var.db2_admin_password)) == 0 &&
+      length(regexall("[~@_/+:`!#$%^&*()=}{\\]\\[\\\\|\"';?.<,>-]", var.db2_admin_password)) >= 1 &&
+      length(regexall("abc|bcd|cde|def|efg|fgh|ghi|hij|ijk|jkl|klm|mno|nop|opq|pqr|qrs|rst|stu|tuv|uvw|vwx|wxy|xyz|012|123|234|345|456|567|678|789", lower(var.db2_admin_password))) == 0
+    )
+    error_message = "db2_admin_password must be 8 through 20 characters, with at least 3 letters, at least 2 digits, no spaces, at least one character from ~@_/+:`!#$%^&*()=}{][\\|\"';?.<,>- , and no more than 2 sequential characters (abc, 123)."
+  }
 }
