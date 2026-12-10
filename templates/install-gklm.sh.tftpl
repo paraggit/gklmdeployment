@@ -1,0 +1,168 @@
+#!/bin/bash
+# Silent GKLM install. Passwords come from the environment, never from this file.
+# user.IS_SILENT_MODE stays false and user.SKLM_APP_PORT stays 9443, matching the sample.
+set -euo pipefail
+umask 022
+
+ROOT=/opt/gklm-install
+cd "$ROOT"
+
+# First boot writes the marker and then reboots. Wait until that reboot has
+# finished and the static hostname is the FQDN cloud-init stored.
+wait_for_selinux_reboot() {
+  i=0
+  while [ "$i" -lt 180 ]; do
+    if [ -f /var/lib/gklm-selinux-reboot-done ]; then
+      marker_epoch=$(stat -c %Y /var/lib/gklm-selinux-reboot-done)
+      boot_epoch=$(awk '/^btime / {print $2}' /proc/stat)
+      hn=$(hostnamectl --static)
+      etc_hn=$(tr -d '[:space:]' < /etc/hostname)
+      case "$hn" in
+        *.*) hostname_ok=1 ;;
+        *) hostname_ok=0 ;;
+      esac
+      if [ "$boot_epoch" -ge "$marker_epoch" ] && [ "$hostname_ok" -eq 1 ] && [ "$hn" = "$etc_hn" ]; then
+        return 0
+      fi
+    fi
+    i=$((i + 1))
+    sleep 10
+  done
+  echo "timed out waiting for /var/lib/gklm-selinux-reboot-done and the FQDN hostname" >&2
+  exit 1
+}
+
+set_data_value() {
+  key="$1"
+  value="$2"
+  tmp="$ROOT/response.xml.tmp"
+  : > "$tmp"
+  found=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *"<data key='$${key}'"*)
+        prefix=$${line%%value=*}
+        printf "%svalue='%s'/>\n" "$prefix" "$value" >> "$tmp"
+        found=$((found + 1))
+        ;;
+      *)
+        printf '%s\n' "$line" >> "$tmp"
+        ;;
+    esac
+  done < "$ROOT/response.xml"
+  if [ "$found" -ne 1 ]; then
+    echo "expected one data key $key in response.xml, found $found" >&2
+    exit 1
+  fi
+  mv "$tmp" "$ROOT/response.xml"
+}
+
+encrypt() {
+  "$ROOT/disk1/im/tools/imcl" encryptString "$1" | awk 'NF { line = $0 } END { if (line == "") exit 1; print line }'
+}
+
+reject_unsafe_ciphertext() {
+  case "$1" in
+    *\'* | *\&* | *\<* | *\>*)
+      echo "imcl encryptString returned a value that cannot be placed in the response file" >&2
+      exit 1
+      ;;
+  esac
+}
+
+wait_for_selinux_reboot
+
+if [ ! -x "$ROOT/disk1/im/tools/imcl" ]; then
+  tar -xzf "$ROOT/gklm_v51_linux_1.tar.gz" -C "$ROOT"
+fi
+
+if [ -f "$ROOT/install-complete" ]; then
+  exit 0
+fi
+
+cp "$ROOT/disk1/SKLM_Silent_Linux_Resp.xml" "$ROOT/response.xml"
+
+if [ -f "$ROOT/reboot-required" ]; then
+  req_epoch=$(stat -c %Y "$ROOT/reboot-required")
+  boot_epoch=$(awk '/^btime / {print $2}' /proc/stat)
+  if [ "$boot_epoch" -lt "$req_epoch" ]; then
+    echo "Db2 reboot has not finished" >&2
+    exit 1
+  fi
+fi
+
+if [ -z "$${SKLM_ADMIN_USER}" ] || [ -z "$${SKLM_ADMIN_PASSWORD}" ] || [ -z "$${DB2_ADMIN_USER}" ] || [ -z "$${DB2_ADMIN_PASSWORD}" ]; then
+  echo "SKLM and Db2 admin user and password are required" >&2
+  exit 1
+fi
+
+sklm_enc=$(encrypt "$${SKLM_ADMIN_PASSWORD}")
+db2_enc=$(encrypt "$${DB2_ADMIN_PASSWORD}")
+reject_unsafe_ciphertext "$sklm_enc"
+reject_unsafe_ciphertext "$db2_enc"
+
+if [ "$${#DB2_ADMIN_USER}" -gt 8 ]; then
+  db2_group=klmdb51
+else
+  db2_group="$${DB2_ADMIN_USER}"
+fi
+db2_home="/home/$${DB2_ADMIN_USER}"
+
+tmp="$ROOT/response.xml.tmp"
+: > "$tmp"
+im_count=0
+root_count=0
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in
+    *"<repository location='/disk1/im'/>"*)
+      printf '%s\n' "    <repository location='/opt/gklm-install/disk1/im'/>" >> "$tmp"
+      im_count=$((im_count + 1))
+      ;;
+    *"<repository location='/disk1/'/>"*)
+      printf '%s\n' "    <repository location='/opt/gklm-install/disk1/'/>" >> "$tmp"
+      root_count=$((root_count + 1))
+      ;;
+    *)
+      printf '%s\n' "$line" >> "$tmp"
+      ;;
+  esac
+done < "$ROOT/response.xml"
+if [ "$im_count" -ne 1 ] || [ "$root_count" -ne 1 ]; then
+  echo "expected both repository locations from the sample response file" >&2
+  exit 1
+fi
+mv "$tmp" "$ROOT/response.xml"
+
+set_data_value "user.DB2_ADMIN_ID,com.ibm.gklm51.db2.lin.ofng" "$${DB2_ADMIN_USER}"
+set_data_value "user.DB2_INSTANCE,com.ibm.gklm51.db2.lin.ofng" "$${DB2_ADMIN_USER}"
+set_data_value "user.DB2_ADMIN_PWD,com.ibm.gklm51.db2.lin.ofng" "$db2_enc"
+set_data_value "user.CONFIRM_PASSWORD,com.ibm.gklm51.db2.lin.ofng" "$db2_enc"
+set_data_value "user.DB2_DB_HOME,com.ibm.gklm51.db2.lin.ofng" "$db2_home"
+set_data_value "user.DB2_DB_LHOME,com.ibm.gklm51.db2.lin.ofng" "$db2_home"
+set_data_value "user.DB2_ADMIN_GRP,com.ibm.gklm51.db2.lin.ofng" "$db2_group"
+set_data_value "user.SKLM_ADMIN_USER,com.ibm.gklm51.linux" "$${SKLM_ADMIN_USER}"
+set_data_value "user.SKLM_ADMIN_PASSWORD,com.ibm.gklm51.linux" "$sklm_enc"
+set_data_value "user.SKLM_ADMIN_CONF_PWD,com.ibm.gklm51.linux" "$sklm_enc"
+chmod 600 "$ROOT/response.xml"
+
+cd "$ROOT/disk1"
+set +e
+./silent_install.sh "$ROOT/response.xml" -acceptLicense < /dev/null
+rc=$?
+set -e
+
+if (echo >/dev/tcp/127.0.0.1/9443) >/dev/null 2>&1; then
+  : > "$ROOT/install-complete"
+  rm -f "$ROOT/reboot-required"
+  exit 0
+fi
+
+if [ -d /var/ibm/InstallationManager/logs ] && grep -R -I -q -i -E 'reboot|restartRequired=.true.|restart=.true.' /var/ibm/InstallationManager/logs; then
+  : > "$ROOT/reboot-required"
+  sync
+  shutdown -r +1
+  exit 0
+fi
+
+echo "GKLM install did not open TCP 9443 and did not ask for a reboot (silent_install exit $rc)" >&2
+exit 1
