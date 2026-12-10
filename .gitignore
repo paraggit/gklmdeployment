@@ -1,9 +1,16 @@
 .terraform/
+.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 *.tfvars
 crash.log
+crash.*.log
 override.tf
 override.tf.json
 templates/SKLM_Silent_Linux_Resp.xml
 bin/*.tar.gz
+.superpowers/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
