@@ -8,7 +8,7 @@ ROOT=/opt/gklm-install
 cd "$ROOT"
 
 # First boot writes the marker and then reboots. Wait until that reboot has
-# finished and the static hostname is the FQDN cloud-init stored.
+# finished and the static hostname is the name cloud-init stored.
 wait_for_selinux_reboot() {
   i=0
   while [ "$i" -lt 180 ]; do
@@ -17,18 +17,14 @@ wait_for_selinux_reboot() {
       boot_epoch=$(awk '/^btime / {print $2}' /proc/stat 2>/dev/null || true)
       hn=$(hostnamectl --static 2>/dev/null || true)
       etc_hn=$(tr -d '[:space:]' < /etc/hostname 2>/dev/null || true)
-      hostname_ok=0
-      case "$hn" in
-        *.*) hostname_ok=1 ;;
-      esac
-      if [ -n "$marker_epoch" ] && [ -n "$boot_epoch" ] && [ "$hostname_ok" -eq 1 ] && [ "$hn" = "$etc_hn" ] && [ "$boot_epoch" -ge "$marker_epoch" ]; then
+      if [ -n "$marker_epoch" ] && [ -n "$boot_epoch" ] && [ -n "$hn" ] && [ "$hn" != "localhost" ] && [ "$hn" != "localhost.localdomain" ] && [ "$hn" = "$etc_hn" ] && [ "$boot_epoch" -ge "$marker_epoch" ]; then
         return 0
       fi
     fi
     i=$((i + 1))
     sleep 10
   done
-  echo "timed out waiting for /var/lib/gklm-selinux-reboot-done and the FQDN hostname" >&2
+  echo "timed out waiting for /var/lib/gklm-selinux-reboot-done and the guest hostname" >&2
   exit 1
 }
 

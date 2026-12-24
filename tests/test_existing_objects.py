@@ -30,22 +30,18 @@ class ExistingObjectsTest(unittest.TestCase):
         for required in (
             'data "ibm_resource_group" "odf_qe"',
             "name = var.resource_group_name",
-            'data "ibm_cis" "odf_qe"',
-            "name = var.cis_instance_name",
-            'data "ibm_cis_domain" "zone"',
-            "domain = var.dns_zone",
             'default = "odf-qe"',
-            'default = "odf-qe-cis"',
-            'default = "ibmcloud2.qe.rh-ocs.com"',
-            'default = "gklm.ocs-qe"',
             'default = "ocs4-jenkins"',
             'default = "openshift-dev"',
             'default = "ibm-redhat-9-6-minimal-amd64-1"',
             'default = "bx2-4x16"',
-            'default = "/Users/paragkamble/Downloads/gklm_v51_linux_1.tar.gz"',
-            'fqdn = "${var.dns_record_name}.${var.dns_zone}"',
+            'default = "gklm_v51_linux_1.tar.gz"',
+            'default = "ODF-QE-IBM-COS"',
+            'hostname = "ocs-qe-gklm"',
         ):
             self.assertIn(required, text)
+        self.assertNotIn('data "ibm_cis"', text)
+        self.assertNotIn('resource "ibm_cis_dns_record"', text)
 
     def test_allowed_cidrs_reject_the_open_internet(self):
         raw = "\n".join(
@@ -53,10 +49,13 @@ class ExistingObjectsTest(unittest.TestCase):
             for path in sorted(Path(__file__).resolve().parents[1].glob("*.tf"))
         )
         block = raw.split('variable "allowed_cidrs"', 1)[1].split("\nvariable ", 1)[0]
-        self.assertNotRegex(block, r"default\s*=")
+        # allowed_cidrs is now the optional "extra sources" list: the operator's
+        # own address comes from the detect_my_ip lookup, so an empty list is
+        # legitimate. The open internet stays rejected here and in the
+        # security group precondition that guards the merged list.
         self.assertIn("0.0.0.0/0", block)
         self.assertIn("::/0", block)
-        self.assertIn("length(var.allowed_cidrs) > 0", block)
+        self.assertNotIn("length(var.allowed_cidrs) > 0", block)
 
     def test_user_ids_example_and_gitignore(self):
         root = Path(__file__).resolve().parents[1]

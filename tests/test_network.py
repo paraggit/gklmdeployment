@@ -18,7 +18,8 @@ class NetworkTest(unittest.TestCase):
             'name = "ocs-qe-gklm-subnet"',
             "total_ipv4_address_count = 256",
             'name = "ocs-qe-gklm-sg"',
-            "setproduct(var.allowed_cidrs, [22, 9443, 5696])",
+            "admin_ports = [22, 9443, 5696]",
+            "setproduct(local.ingress_cidrs, local.admin_ports)",
         ):
             self.assertIn(required, text)
         for closed in ("1441", "3801", "9080", "50100"):

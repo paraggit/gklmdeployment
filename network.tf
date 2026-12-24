@@ -24,6 +24,24 @@ resource "ibm_is_security_group" "gklm" {
   name           = "ocs-qe-gklm-sg"
   resource_group = data.ibm_resource_group.odf_qe.id
   vpc            = ibm_is_vpc.gklm.id
+
+  # Fail here rather than building a guest no one can reach. An empty list
+  # means the lookup returned nothing usable and allowed_cidrs did not cover
+  # it; public_ports is the other way to be reachable, so either will do.
+  #
+  # 0.0.0.0/0 still must not arrive through allowed_cidrs. Going public is
+  # allowed, but only by naming the ports in public_ports, never by widening a
+  # CIDR list that exists for individual operators.
+  lifecycle {
+    precondition {
+      condition = (
+        (length(local.ingress_cidrs) > 0 || length(var.public_ports) > 0) &&
+        !contains(local.ingress_cidrs, "0.0.0.0/0") &&
+        !contains(local.ingress_cidrs, "::/0")
+      )
+      error_message = "No usable ingress. Set detect_my_ip = true with a reachable ip_lookup_url, list your address in allowed_cidrs, or name ports in public_ports. The open internet may be opened only through public_ports."
+    }
+  }
 }
 
 resource "ibm_is_security_group_rule" "ingress" {

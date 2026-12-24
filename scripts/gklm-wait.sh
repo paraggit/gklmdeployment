@@ -35,10 +35,9 @@ case "$mode" in
     boot_epoch=$(awk '/^btime / {print $2}' /proc/stat 2>/dev/null || true)
     hn=$(hostnamectl --static 2>/dev/null || true)
     etc_hn=$(tr -d '[:space:]' < /etc/hostname 2>/dev/null || true)
-    case "$hn" in
-      *.*) ;;
-      *) exit 1 ;;
-    esac
+    if [ -z "$hn" ] || [ "$hn" = "localhost" ] || [ "$hn" = "localhost.localdomain" ]; then
+      exit 1
+    fi
     if [ -n "$marker_epoch" ] && [ -n "$boot_epoch" ] && [ -n "$etc_hn" ] && [ "$boot_epoch" -ge "$marker_epoch" ] && [ "$hn" = "$etc_hn" ]; then
       exit 0
     fi

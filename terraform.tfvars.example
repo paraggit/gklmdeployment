@@ -1,8 +1,35 @@
 ibmcloud_api_key     = "CHANGE_ME"
 ssh_private_key_path = "CHANGE_ME"
-# sklm_admin_password and db2_admin_password: length 8 through 20; at least 3 letters;
-# at least 2 digits; no spaces; at least one character from
-# ~@_/+:`!#$%^&*()=}{][\|"';?.<,>- ; no more than 2 sequential characters (abc, 123).
+# Both: length 8 through 20; at least 3 letters; at least 2 digits; no spaces;
+# no more than 2 sequential characters (abc, 123).
+# sklm_admin_password also needs one character from
+# ~@_/+:`!#$%^&*()=}{][\|"';?.<,>-
+# db2_admin_password is stricter: ONLY letters, digits, and @ ~ + _ : /
+# and at least one of those specials. Db2 rejects anything else late in the
+# install with CTGKM9116E. A value valid for Db2 is also valid for GKLM.
 sklm_admin_password  = "CHANGE_ME"
 db2_admin_password   = "CHANGE_ME"
-allowed_cidrs        = ["203.0.113.10/32"]
+# Your own public address is detected at plan time and allowed automatically.
+# List extra sources here only if others must reach the guest. 203.0.113.10/32
+# is a documentation address, not a real one.
+# allowed_cidrs      = ["203.0.113.10/32"]
+# Key clients, such as an OpenShift cluster, get port 5696 and nothing else.
+# Use the public gateway NAT address of each zone the cluster spans, not the
+# node addresses, and list every zone: a CSI pod can be scheduled in any of
+# them. See "Allowing an OpenShift cluster to reach KMIP" in the README.
+# kmip_client_cidrs  = ["203.0.113.11/32", "203.0.113.12/32"]
+# Ports served to the whole internet, for access that does not depend on your
+# current address. Empty means every source must be listed above. Only 22,
+# 443, 6443, 9443 and 5696 may be named. Opening 9443 puts the GKLM login page
+# in front of the internet, and GKLM locks an account after 3 failed attempts,
+# so a stranger can lock you out. Read the README section before using this.
+# public_ports       = [9443]
+# The admin REST API is republished on this port, because a client behind an
+# HTTP proxy that refuses CONNECT to 9443 cannot reach it otherwise. 443 by
+# default; 6443 also works; 0 switches the forwarder off. Whatever you set
+# here is what ocs-ci needs in GKLM_ADMIN_PORT, and it has to be reachable,
+# so name it in public_ports or in allowed_cidrs.
+# admin_proxy_port   = 443
+# sha256 of the installer archive staged in COS. Get it with:
+#   shasum -a 256 gklm_v51_linux_1.tar.gz
+installer_sha256 = "CHANGE_ME"

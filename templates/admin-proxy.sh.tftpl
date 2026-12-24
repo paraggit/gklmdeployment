@@ -1,0 +1,83 @@
+#!/bin/bash
+# Republish the GKLM admin endpoint on a port a corporate proxy will CONNECT to.
+#
+# Liberty serves the admin REST API and the UI on 9443 (defaultHttpEndpoint in
+# server.xml). squid.corp.redhat.com:3128 refuses CONNECT to 9443 with 403
+# ERR_ACCESS_DENIED, so anything behind that proxy cannot reach the API at all.
+#
+# systemd-socket-proxyd ships with systemd, so this installs no package. It
+# forwards TCP bytes untouched: Liberty still terminates TLS and presents its
+# own certificate, and nothing here holds a key or a certificate.
+#
+# Liberty's httpsPort is deliberately left alone. The GKLM installer owns
+# server.xml, and moving the port would take the UI off 9443 along with the API.
+set -euo pipefail
+
+port='${proxy_port}'
+target='127.0.0.1:9443'
+proxyd=/usr/lib/systemd/systemd-socket-proxyd
+
+if [ ! -x "$proxyd" ]; then
+  echo "$proxyd is missing; systemd is too old or trimmed" >&2
+  exit 1
+fi
+
+install -m 0644 /dev/stdin /etc/systemd/system/gklm-admin-proxy.socket <<EOF
+[Unit]
+Description=GKLM admin endpoint published on port $port
+
+[Socket]
+ListenStream=$port
+# One long-lived proxy holding the listening socket, rather than a process per
+# connection: the deploy makes a handful of calls, not a stream of them.
+Accept=no
+
+[Install]
+WantedBy=sockets.target
+EOF
+
+install -m 0644 /dev/stdin /etc/systemd/system/gklm-admin-proxy.service <<EOF
+[Unit]
+Description=Forward port $port to the GKLM admin endpoint on 9443
+Requires=gklm-admin-proxy.socket
+After=gklm-admin-proxy.socket network-online.target
+
+[Service]
+ExecStart=$proxyd $target
+Restart=on-failure
+# It moves bytes between two sockets and reads nothing from disk.
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable gklm-admin-proxy.socket
+
+# restart, not start: on a re-run the socket is already bound, and a changed
+# ListenStream only takes effect when it is re-created.
+systemctl restart gklm-admin-proxy.socket
+
+# Prove the path end to end rather than trusting that the unit started. A
+# socket-activated service does not spawn until the first connection, so this
+# is also what brings the proxy up for the first time.
+for attempt in 1 2 3 4 5; do
+  code=$(curl -sk -o /dev/null -w '%%{http_code}' --max-time 15 \
+    "https://127.0.0.1:$port/GKLM/rest/v1/ckms/login" -X POST -d '{}' || true)
+  # Any HTTP status means Liberty answered through the forwarder. The login
+  # itself is expected to be refused: this sends no credentials.
+  if [ -n "$code" ] && [ "$code" != "000" ]; then
+    echo "admin proxy on $port reached GKLM, HTTP $code"
+    exit 0
+  fi
+  sleep 5
+done
+
+echo "admin proxy on $port did not reach GKLM on $target" >&2
+systemctl status gklm-admin-proxy.service --no-pager --lines=20 >&2 || true
+exit 1
