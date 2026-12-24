@@ -1,17 +1,41 @@
 #cloud-config
 preserve_hostname: true
-hostname: ${fqdn}
-fqdn: ${fqdn}
+hostname: ${hostname}
+fqdn: ${hostname}
+ssh_authorized_keys:
+%{ for key in ssh_public_keys ~}
+  - ${trimspace(key)}
+%{ endfor ~}
 write_files:
   - path: /etc/profile.d/gklm-umask.sh
     content: |
       umask 022
 runcmd:
-  - hostnamectl set-hostname '${fqdn}'
-  - printf '%s\n' '${fqdn}' > /etc/hostname
+  - hostnamectl set-hostname '${hostname}'
+  - printf '%s\n' '${hostname}' > /etc/hostname
   - setenforce 0
   - sed -i 's/^SELINUX=.*/SELINUX=disabled/' /etc/selinux/config
   - dnf install -y compat-libstdc++-33 || true
+  # Dump key state to the serial console before the reboot, so a guest that
+  # refuses the key can be diagnosed without logging in. Public keys only.
+  - |
+    {
+      echo "=== GKLM DIAG start ==="
+      echo "--- keys the datasource handed cloud-init ---"
+      cloud-init query v1.public_ssh_keys 2>&1 || echo "query failed"
+      echo "--- platform ---"
+      cloud-init query v1.cloud_name 2>&1
+      cloud-init query v1.platform 2>&1
+      echo "--- /root/.ssh ---"
+      ls -la /root/.ssh/ 2>&1 || echo "no /root/.ssh"
+      echo "--- authorized_keys ---"
+      cat /root/.ssh/authorized_keys 2>&1 || echo "no authorized_keys"
+      echo "--- effective sshd settings ---"
+      sshd -T 2>&1 | grep -Ei 'authorizedkeysfile|permitrootlogin|pubkeyauth' || echo "sshd -T failed"
+      echo "--- cloud-init warnings ---"
+      grep -iE 'WARNING|ERROR' /var/log/cloud-init.log 2>/dev/null | tail -20
+      echo "=== GKLM DIAG end ==="
+    } > /dev/console 2>&1
   - |
     if [ ! -f /var/lib/gklm-selinux-reboot-done ]; then
       grubby --update-kernel ALL --args selinux=0

@@ -1,7 +1,6 @@
 resource "null_resource" "gklm_install" {
   depends_on = [
     ibm_is_floating_ip.gklm,
-    ibm_cis_dns_record.gklm,
   ]
 
   triggers = {
@@ -38,9 +37,44 @@ resource "null_resource" "gklm_install" {
     inline = ["mkdir -p /opt/gklm-install"]
   }
 
-  provisioner "file" {
-    source      = var.installer_tar
-    destination = "/opt/gklm-install/gklm_v51_linux_1.tar.gz"
+  # Pull the archive from COS in-region. Resumable, retried, and checksummed,
+  # unlike a file provisioner pushing several gigabytes over SSH.
+  provisioner "remote-exec" {
+    inline = [<<-EOT
+      set -eu
+      umask 077
+      mkdir -p /opt/gklm-install
+      archive=/opt/gklm-install/gklm_v51_linux_1.tar.gz
+      want='${lower(var.installer_sha256)}'
+
+      if [ -f "$archive" ] && [ "$(sha256sum "$archive" | cut -d' ' -f1)" = "$want" ]; then
+        echo "installer archive already present and verified"
+        exit 0
+      fi
+
+      token='${jsondecode(data.http.iam_token.response_body).access_token}'
+      url="https://${var.installer_cos_endpoint}/${var.installer_cos_bucket}/${var.installer_cos_object}"
+
+      # A complete-but-wrong file cannot be resumed past its end, so start over.
+      remote_size=$(curl -fsSI -H "Authorization: Bearer $token" "$url" \
+        | awk 'tolower($1) ~ /content-length/ {print $2}' | tr -d '\r')
+      local_size=$(stat -c %s "$archive" 2>/dev/null || echo 0)
+      if [ -n "$remote_size" ] && [ "$local_size" -ge "$remote_size" ]; then
+        rm -f "$archive"
+      fi
+
+      curl -fSL -C - --retry 5 --retry-delay 10 --retry-connrefused \
+        -H "Authorization: Bearer $token" -o "$archive" "$url"
+
+      got=$(sha256sum "$archive" | cut -d' ' -f1)
+      if [ "$got" != "$want" ]; then
+        echo "installer checksum mismatch: got $got, want $want" >&2
+        rm -f "$archive"
+        exit 1
+      fi
+      echo "installer archive downloaded and verified"
+    EOT
+    ]
   }
 
   provisioner "file" {
@@ -67,6 +101,7 @@ resource "null_resource" "gklm_install" {
       systemd-run --unit="$unit" \
         -p UMask=0077 \
         -p StandardInput=null \
+        -p Environment=HOME=/root \
         -p StandardOutput=append:/opt/gklm-install/install.log \
         -p StandardError=append:/opt/gklm-install/install.log \
         /bin/bash -c 'set -a; . /root/gklm-install.env; set +a; /bin/bash /opt/gklm-install/install-gklm.sh; rc=$?; umask 077; printf "%s\n" "$rc" > /opt/gklm-install/install-status; exit "$rc"'
@@ -163,6 +198,7 @@ resource "null_resource" "gklm_install_after_reboot" {
       systemd-run --unit="$unit" \
         -p UMask=0077 \
         -p StandardInput=null \
+        -p Environment=HOME=/root \
         -p StandardOutput=append:/opt/gklm-install/install.log \
         -p StandardError=append:/opt/gklm-install/install.log \
         /bin/bash -c 'set -a; . /root/gklm-install.env; set +a; /bin/bash /opt/gklm-install/install-gklm.sh; rc=$?; umask 077; printf "%s\n" "$rc" > /opt/gklm-install/install-status; exit "$rc"'

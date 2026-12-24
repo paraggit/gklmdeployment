@@ -6,7 +6,15 @@ resource "ibm_is_instance" "gklm" {
   image          = data.ibm_is_image.rhel.id
   keys           = [data.ibm_is_ssh_key.primary.id, data.ibm_is_ssh_key.shared.id]
   resource_group = data.ibm_resource_group.odf_qe.id
-  user_data      = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", { fqdn = local.fqdn })
+  user_data = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
+    hostname = local.hostname
+    # Written from user_data as well, so a guest still gets the keys if the
+    # provider's own injection does not reach cloud-init.
+    ssh_public_keys = [
+      data.ibm_is_ssh_key.primary.public_key,
+      data.ibm_is_ssh_key.shared.public_key,
+    ]
+  })
 
   primary_network_interface {
     name            = "ocs-qe-gklm-nic"

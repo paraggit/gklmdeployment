@@ -158,7 +158,9 @@ class InstallTest(unittest.TestCase):
         self.assertIn('resource "null_resource" "gklm_install_after_reboot"', install)
         self.assertIn("file(var.ssh_private_key_path)", install)
         self.assertIn('user        = "root"', install)
-        self.assertIn("var.installer_tar", install)
+        # The archive comes from COS now, not an SSH upload.
+        self.assertIn("var.installer_cos_bucket", install)
+        self.assertIn("var.installer_sha256", install)
         managed = "\n".join(path.read_text() for path in sorted(root.glob("*.tf")))
         for forbidden in (
             'resource "ibm_resource_group"',
